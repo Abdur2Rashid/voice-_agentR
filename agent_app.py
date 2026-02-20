@@ -24,10 +24,13 @@ class MicWorker(QThread):
     def run(self):
         try:
             self.log.emit("Starting voice agent (mic loop). Say: 'Agent R ...'")
-            # This runs forever until user stops it with Ctrl+C (not available in GUI),
-            # OR you force-terminate the thread from the UI.
-            va.entry()
-            self.log.emit("voice_agent.entry() returned.")
+
+            # IMPORTANT: In GUI mode, don't call va.entry() because sys.argv in macOS/Qt
+            # can contain extra args and trigger CLI-mode behavior.
+            va.STOP_EVENT.clear()
+            va.mic_main_loop()
+
+            self.log.emit("mic_main_loop() returned.")
         except Exception as e:
             self.log.emit(f"ERROR: {e}")
             self.log.emit(traceback.format_exc())
@@ -266,6 +269,7 @@ class AgentApp(QWidget):
         if self.worker and self.worker.isRunning():
             self.append_log("Mic already running.")
             return
+        va.STOP_EVENT.clear()
 
         self.append_log("Starting mic listening in background...")
         self.status.setText("Status: 🎤 Listening...")
@@ -278,17 +282,22 @@ class AgentApp(QWidget):
         self.worker.start()
 
     def stop_mic(self):
-        # Without stop support in voice_agent, the only safe option is to force stop the thread.
-        # This is a "hard stop". If you want a clean stop, we can add a stop flag later.
         if self.worker and self.worker.isRunning():
-            self.append_log("Force-stopping mic thread...")
-            self.worker.terminate()
-            self.worker.wait(1500)
-            self.append_log("Mic thread terminated.")
+            self.append_log("Stopping mic loop cleanly...")
+            va.STOP_EVENT.set()  # ✅ signal voice_agent to stop
+
+        # Wait briefly for a clean exit
+            self.worker.wait(3000)
+
+            if self.worker.isRunning():
+                self.append_log("Mic thread did not exit in time. (Still running)")
+            else:
+                self.append_log("Mic loop stopped cleanly.")
         else:
             self.append_log("Mic is not running.")
 
         self.mic_finished()
+   
 
     def mic_finished(self):
         self.status.setText("Status: Ready")
